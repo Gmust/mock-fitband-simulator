@@ -96,10 +96,17 @@ export class FitbandSimulator {
   private async ingestOnce(): Promise<void> {
     const point = this.genTelemetry();
     try {
-      await this.httpPost("/ingest", point);
-      console.log(
-        `[${point.timestamp}] HR=${point.metrics.heartRate} steps+${point.metrics.stepsDelta} batt=${point.metrics.battery}`
-      );
+      if (this.config.ENABLE_WS && this.socket?.connected) {
+        this.socket.emit("telemetry", point);
+        console.log(
+          `[WS] [${point.timestamp}] HR=${point.metrics.heartRate} steps+${point.metrics.stepsDelta} batt=${point.metrics.battery}`
+        );
+      } else {
+        await this.httpPost("/ingest", point);
+        console.log(
+          `[HTTP] [${point.timestamp}] HR=${point.metrics.heartRate} steps+${point.metrics.stepsDelta} batt=${point.metrics.battery}`
+        );
+      }
     } catch (e: any) {
       console.error("ingest error:", e.message);
     }
