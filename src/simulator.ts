@@ -30,7 +30,10 @@ export class FitbandSimulator {
     };
   }
 
+  // ============================
   // Telemetry generation
+  // ============================
+
   private randomNormal(mu: number, sigma: number): number {
     const u = 1 - Math.random();
     const v = 1 - Math.random();
@@ -43,13 +46,13 @@ export class FitbandSimulator {
     this.deviceState.stepsTotal += stepsDelta;
     this.deviceState.battery = Math.max(
       0.05,
-      this.deviceState.battery - (Math.random() * 0.0008 + 0.0002)
+      this.deviceState.battery - (Math.random() * 0.0008 + 0.0002),
     );
 
     const heartRateBase = active ? 110 : 70;
     const heartRate = Math.max(
       60,
-      Math.min(180, Math.round(heartRateBase + this.randomNormal(0, 10)))
+      Math.min(180, Math.round(heartRateBase + this.randomNormal(0, 10))),
     );
 
     return {
@@ -70,7 +73,10 @@ export class FitbandSimulator {
     };
   }
 
+  // ============================
   // HTTP client
+  // ============================
+
   private async httpPost(path: string, bodyObj: any): Promise<any> {
     const body = JSON.stringify(bodyObj);
 
@@ -92,26 +98,49 @@ export class FitbandSimulator {
       throw new Error(`POST ${path} -> ${res.status} ${txt}`);
     }
 
-    return res.json();
+    // /events/telemetry повертає маленький JSON, тож ок
+    return res.json().catch(() => undefined);
   }
 
-  // Ingestion
+  // ============================
+  // Ingestion → /events/telemetry
+  // ============================
+
   private async ingestOnce(): Promise<void> {
     const point = this.genTelemetry();
+
+    const payload = {
+      deviceId: point.deviceId,
+      telemetry: {
+        heartRate: point.metrics.heartRate,
+        stepsDelta: point.metrics.stepsDelta,
+        battery: point.metrics.battery,
+        tsDevice: point.timestamp,
+      },
+    };
+
     try {
-      await this.httpPost("/ingest", point);
+      await this.httpPost("/events/telemetry", payload);
       console.log(
-        `[${point.timestamp}] HR=${point.metrics.heartRate} steps+${point.metrics.stepsDelta} batt=${point.metrics.battery}`
+        `[${point.timestamp}] POST /events/telemetry ` +
+          `HR=${point.metrics.heartRate} steps+${point.metrics.stepsDelta} batt=${point.metrics.battery}`,
       );
     } catch (e: any) {
-      console.error("❌ ingest error:", e.message);
+      console.error("❌ telemetry post error:", e.message);
     }
   }
 
+  // ============================
   // WebSocket management
-  private setupSocket(): void {
-    if (!this.config.ENABLE_WS) return;
+  // ============================
 
+  private setupSocket(): void {
+    if (!this.config.ENABLE_WS) {
+      console.log("WS is disabled in config (ENABLE_WS=false)");
+      return;
+    }
+
+    // path "/ws" має збігатися з @WebSocketGateway({ path: '/ws' })
     this.socket = ioClient(this.config.WS_URL, { path: "/ws" });
 
     this.socket.on("connect", () => {
@@ -132,45 +161,23 @@ export class FitbandSimulator {
     });
   }
 
-  // Session management
-  private async ensureSession(): Promise<void> {
-    if (!this.config.AUTO_SESSION) return;
-
-    try {
-      await this.httpPost(`/devices/${this.config.DEVICE_ID}/sessions/start`, {
-        notes: this.config.SESSION_NOTES,
-      });
-      this.deviceState.sessionActive = true;
-      console.log("Auto-session started");
-    } catch (e: any) {
-      console.warn("Auto-session start failed:", e.message);
-    }
-  }
-
-  private async stopSession(): Promise<void> {
-    if (!this.config.AUTO_SESSION) return;
-
-    try {
-      await this.httpPost(`/devices/${this.config.DEVICE_ID}/sessions/stop`, {});
-      this.deviceState.sessionActive = false;
-      console.log("Auto-session stopped");
-    } catch (e: any) {
-      console.warn("Auto-session stop failed:", e.message);
-    }
-  }
-
+  // ============================
   // Public API
-  async start(): Promise<void> {
-    console.log("Mock fitband simulator starting with config:", this.config);
-    this.setupSocket();
-    await this.ensureSession();
+  // ============================
 
+  async start(): Promise<void> {
+    console.log("Mock fitband simulator starting with config:", {
+      ...this.config,
+    });
+
+    this.setupSocket();
+
+    // періодично шлемо телеметрію в VM3
     this.timer = setInterval(() => this.ingestOnce(), this.config.INTERVAL_MS);
 
     const cleanup = async () => {
       if (this.timer) clearInterval(this.timer);
       if (this.socket) this.socket.disconnect();
-      await this.stopSession();
       process.exit(0);
     };
 
@@ -182,4 +189,3 @@ export class FitbandSimulator {
     return { ...this.deviceState };
   }
 }
-
